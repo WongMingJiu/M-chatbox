@@ -4,9 +4,9 @@
 
 **Goal:** 构建一个面向个人用户的聊天优先 AI 工作区 MVP，支持项目、多会话、基础文件上下文、Notes 沉淀，以及会话级模型切换。
 
-**Architecture:** 采用单仓 `Next.js 15 App Router` 作为 Web 与 API 主体，`Prisma + PostgreSQL` 管理数据，`Clerk` 处理认证，`S3-compatible storage` 处理文件，服务端通过独立的 `chat / files / notes / model-center` 模块完成 AI 编排。此计划只覆盖 spec 的 `Phase 1`，高级项目记忆、向量检索、跨会话召回和深度多模态解析在后续单独计划中实现。
+**Architecture:** 采用单仓 `Next.js 15 App Router` 作为 Web 与 API 主体，`Prisma + Supabase Postgres` 管理数据，`Supabase Auth` 处理认证，`Supabase Storage` 处理文件，服务端通过独立的 `chat / files / notes / model-center` 模块完成 AI 编排。此计划只覆盖 spec 的 `Phase 1`，高级项目记忆、向量检索、跨会话召回和深度多模态解析在后续单独计划中实现。
 
-**Tech Stack:** Next.js 15, React 19, TypeScript, Tailwind CSS, shadcn/ui, Prisma, PostgreSQL, Clerk, Zod, AWS SDK S3 client, OpenAI/Anthropic/Google SDKs, Vitest, React Testing Library, Playwright
+**Tech Stack:** Next.js 15, React 19, TypeScript, Tailwind CSS, shadcn/ui, Prisma, Supabase Auth, Supabase Postgres, Supabase Storage, Zod, OpenAI/Anthropic/Google SDKs, Vitest, React Testing Library, Playwright
 
 ---
 
@@ -46,7 +46,6 @@
 - Create: `components.json`
 - Create: `.env.example`
 - Create: `.gitignore`
-- Create: `docker-compose.yml`
 - Create: `README.md`
 
 ### Database
@@ -60,8 +59,11 @@
 - Create: `src/middleware.ts`
 - Create: `src/app/layout.tsx`
 - Create: `src/app/page.tsx`
-- Create: `src/app/(auth)/sign-in/[[...sign-in]]/page.tsx`
+- Create: `src/app/auth/login/page.tsx`
+- Create: `src/app/auth/callback/route.ts`
 - Create: `src/app/(workspace)/layout.tsx`
+- Create: `src/lib/supabase/client.ts`
+- Create: `src/lib/supabase/server.ts`
 
 ### Workspace and projects
 
@@ -94,7 +96,7 @@
 ### Files
 
 - Create: `src/app/api/files/route.ts`
-- Create: `src/server/files/object-storage.ts`
+- Create: `src/server/files/storage.ts`
 - Create: `src/server/files/file-processor.ts`
 - Create: `src/server/files/file-types.ts`
 
@@ -241,7 +243,6 @@ git commit -m "chore: bootstrap nextjs app shell and test harness"
 ## Task 2: Add the Prisma schema and project persistence layer
 
 **Files:**
-- Create: `docker-compose.yml`
 - Create: `prisma/schema.prisma`
 - Create: `src/lib/db.ts`
 - Create: `src/lib/validators/projects.ts`
@@ -414,14 +415,14 @@ if (process.env.NODE_ENV !== "production") {
 
 - [ ] **Step 4: Validate the schema and rerun tests**
 
-Run: `docker compose up -d postgres && pnpm prisma validate && pnpm vitest run tests/server/project-repository.test.ts`
+Run: `pnpm prisma validate && pnpm vitest run tests/server/project-repository.test.ts`
 
 Expected: Prisma schema validates and the repository test PASSes.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add docker-compose.yml prisma/schema.prisma src/lib/db.ts src/lib/validators/projects.ts src/server/projects/project-repository.ts tests/server/project-repository.test.ts
+git add prisma/schema.prisma src/lib/db.ts src/lib/validators/projects.ts src/server/projects/project-repository.ts tests/server/project-repository.test.ts
 git commit -m "feat: add project persistence foundation"
 ```
 
@@ -429,11 +430,14 @@ git commit -m "feat: add project persistence foundation"
 
 **Files:**
 - Create: `src/middleware.ts`
-- Create: `src/app/(auth)/sign-in/[[...sign-in]]/page.tsx`
+- Create: `src/app/auth/login/page.tsx`
+- Create: `src/app/auth/callback/route.ts`
 - Create: `src/app/(workspace)/layout.tsx`
 - Create: `src/app/(workspace)/workspace/page.tsx`
 - Create: `src/components/workspace/recent-conversations-list.tsx`
 - Create: `src/components/workspace/recent-projects-list.tsx`
+- Create: `src/lib/supabase/client.ts`
+- Create: `src/lib/supabase/server.ts`
 - Create: `src/server/workspace/workspace-home-service.ts`
 - Test: `tests/server/workspace-home-service.test.ts`
 
@@ -464,19 +468,41 @@ Run: `pnpm vitest run tests/server/workspace-home-service.test.ts`
 
 Expected: FAIL because `buildWorkspaceHomeData` does not exist yet.
 
-- [ ] **Step 3: Implement Clerk protection and the workspace home service**
+- [ ] **Step 3: Implement Supabase session protection and the workspace home service**
 
 ```ts
 // src/middleware.ts
-import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
 
-const isProtectedRoute = createRouteMatcher(["/workspace(.*)", "/projects(.*)", "/settings(.*)", "/api(.*)"]);
+export async function middleware(request: NextRequest) {
+  const response = NextResponse.next();
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value, options }) => {
+            response.cookies.set(name, value, options);
+          });
+        },
+      },
+    },
+  );
 
-export default clerkMiddleware(async (auth, req) => {
-  if (isProtectedRoute(req)) {
-    await auth.protect();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  if (!session && request.nextUrl.pathname.startsWith("/workspace")) {
+    return NextResponse.redirect(new URL("/auth/login", request.url));
   }
-});
+  return response;
+}
 
 export const config = {
   matcher: ["/((?!_next|.*\\..*).*)", "/"],
@@ -526,7 +552,7 @@ Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/middleware.ts src/app/(auth)/sign-in/[[...sign-in]]/page.tsx src/app/(workspace)/layout.tsx src/app/(workspace)/workspace/page.tsx src/components/workspace/recent-conversations-list.tsx src/components/workspace/recent-projects-list.tsx src/server/workspace/workspace-home-service.ts tests/server/workspace-home-service.test.ts
+git add src/middleware.ts src/app/auth/login/page.tsx src/app/auth/callback/route.ts src/app/(workspace)/layout.tsx src/app/(workspace)/workspace/page.tsx src/components/workspace/recent-conversations-list.tsx src/components/workspace/recent-projects-list.tsx src/lib/supabase/client.ts src/lib/supabase/server.ts src/server/workspace/workspace-home-service.ts tests/server/workspace-home-service.test.ts
 git commit -m "feat: add auth guard and workspace home shell"
 ```
 
@@ -861,7 +887,7 @@ git commit -m "feat: add chat orchestration loop"
 **Files:**
 - Create: `src/app/api/files/route.ts`
 - Create: `src/lib/validators/files.ts`
-- Create: `src/server/files/object-storage.ts`
+- Create: `src/server/files/storage.ts`
 - Create: `src/server/files/file-types.ts`
 - Create: `src/server/files/file-processor.ts`
 - Test: `tests/server/file-processor.test.ts`
@@ -946,7 +972,7 @@ Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/app/api/files/route.ts src/lib/validators/files.ts src/server/files/object-storage.ts src/server/files/file-types.ts src/server/files/file-processor.ts tests/server/file-processor.test.ts
+git add src/app/api/files/route.ts src/lib/validators/files.ts src/server/files/storage.ts src/server/files/file-types.ts src/server/files/file-processor.ts tests/server/file-processor.test.ts
 git commit -m "feat: add file upload and basic processing"
 ```
 
@@ -1100,33 +1126,28 @@ Expected: FAIL because the full UI flow is not wired yet.
 ## Local development
 
 1. `cp .env.example .env`
-2. `docker compose up -d postgres`
-3. `pnpm install`
-4. `pnpm prisma migrate dev`
-5. `pnpm dev`
+2. `pnpm install`
+3. `pnpm prisma generate`
+4. `pnpm dev`
 
 ## Required env vars
 
 - `DATABASE_URL`
-- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
-- `CLERK_SECRET_KEY`
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY`
 - `ENCRYPTION_KEY`
-- `S3_ENDPOINT`
-- `S3_ACCESS_KEY_ID`
-- `S3_SECRET_ACCESS_KEY`
-- `S3_BUCKET`
+- `SUPABASE_STORAGE_BUCKET`
 ```
 
 ```env
 # .env.example
-DATABASE_URL=postgresql://chatbox:chatbox@localhost:5432/chatbox
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_xxx
-CLERK_SECRET_KEY=sk_test_xxx
+DATABASE_URL=postgresql://postgres:[PASSWORD]@db.[PROJECT-REF].supabase.co:5432/postgres
+NEXT_PUBLIC_SUPABASE_URL=https://[PROJECT-REF].supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_xxx
+SUPABASE_SERVICE_ROLE_KEY=sb_service_role_xxx
 ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-S3_ENDPOINT=http://127.0.0.1:9000
-S3_ACCESS_KEY_ID=minio
-S3_SECRET_ACCESS_KEY=minio123
-S3_BUCKET=chatbox
+SUPABASE_STORAGE_BUCKET=project-files
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 GOOGLE_API_KEY=

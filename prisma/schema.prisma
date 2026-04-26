@@ -1,0 +1,83 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Project {
+  id            String         @id @default(cuid())
+  userId        String
+  name          String
+  description   String         @default("")
+  summary       String         @default("")
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  conversations Conversation[]
+  files         File[]
+  notes         Note[]
+}
+
+model Conversation {
+  id                String     @id @default(cuid())
+  projectId         String
+  defaultProviderId String?
+  title             String
+  rollingSummary    String     @default("")
+  defaultModelName  String
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  project           Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  messages          Message[]
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  role           String
+  content        String
+  providerId     String?
+  modelName      String?
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+}
+
+model File {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String
+  kind        String
+  parseStatus String
+  createdAt   DateTime @default(now())
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model Note {
+  id         String   @id @default(cuid())
+  projectId  String
+  title      String
+  content    String
+  status     String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model Provider {
+  id          String       @id @default(cuid())
+  userId      String
+  name        String
+  type        String
+  credentials Credential[]
+}
+
+model Credential {
+  id              String   @id @default(cuid())
+  providerId      String
+  displayName     String
+  encryptedSecret String
+  createdAt       DateTime @default(now())
+  provider        Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+}
