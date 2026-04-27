@@ -1,4 +1,6 @@
 import { createCredentialSchema } from "@/lib/validators/providers";
+import { db } from "@/lib/db";
+import { createCredential } from "@/server/model-center/provider-service";
 
 export async function POST(
   request: Request,
@@ -7,12 +9,16 @@ export async function POST(
   const body = await request.json();
   const { providerId } = await params;
   const parsed = createCredentialSchema.parse(body);
+  const credential = await createCredential(db, providerId, parsed);
 
   return Response.json(
     {
       ok: true,
-      providerId,
-      displayName: parsed.displayName,
+      credential: {
+        id: credential.id,
+        providerId: credential.providerId,
+        displayName: credential.displayName,
+      },
     },
     { status: 201 },
   );

@@ -5,11 +5,19 @@ import {
 } from "@/lib/validators/providers";
 import { encryptSecret } from "@/lib/crypto";
 
-export async function createProvider(prisma: any, input: unknown) {
+export async function createProvider(
+  prisma: any,
+  userId: string,
+  input: unknown,
+) {
   const parsed = createProviderSchema.parse(input);
 
   return prisma.provider.create({
-    data: parsed,
+    data: {
+      name: parsed.name,
+      type: parsed.type,
+      userId,
+    },
   });
 }
 

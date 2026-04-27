@@ -20,3 +20,22 @@ export async function createProject(prisma: any, input: CreateProjectInput) {
     }
   });
 }
+
+export async function createConversation(
+  prisma: any,
+  input: {
+    projectId: string;
+    title?: string;
+    defaultModelName: string;
+    defaultProviderId?: string | null;
+  },
+) {
+  return prisma.conversation.create({
+    data: {
+      projectId: input.projectId,
+      title: input.title?.trim() || "New Chat",
+      defaultModelName: input.defaultModelName,
+      defaultProviderId: input.defaultProviderId ?? null,
+    },
+  });
+}
